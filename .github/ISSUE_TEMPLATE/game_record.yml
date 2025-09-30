@@ -1,0 +1,16 @@
+name: "게임 기록 업로드"
+description: "게임이 끝나면 JSON을 붙여넣고 제출하세요."
+title: "Playtest 기록 - {{ date | date('YYYY-MM-DD HH:mm') }}"
+labels: ["game-record"]
+body:
+  - type: markdown
+    attributes:
+      value: "👇 아래 칸에 **gameRecords** JSON을 그대로 붙여넣기 해주세요."
+  - type: textarea
+    id: json
+    attributes:
+      label: gameRecords JSON
+      description: 새 창이 열리면 Ctrl+V 로 붙여넣기
+      placeholder: '[{"timestamp":"...","players":[...]}]'
+    validations:
+      required: true
