@@ -1,0 +1,68 @@
+name: Process Game Record
+on:
+  issues:
+    types: [opened, edited, labeled]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  build-report:
+    if: contains(github.event.issue.labels.*.name, 'game-record')
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TZ: Asia/Seoul
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract JSON from issue body
+        run: |
+          printf "%s" "${{ github.event.issue.body }}" > issue_body.txt
+          JSON=$(perl -0777 -ne 'if(/\[.*\]/s){ ($x)=/\[.*\]/s; print $x }' issue_body.txt)
+          if [ -z "$JSON" ]; then echo "No JSON array found in issue"; exit 1; fi
+          echo "$JSON" | jq -e . >/dev/null || (echo "Invalid JSON"; exit 1)
+          echo "$JSON" > game_records.json
+
+      - name: Build prompt
+        run: |
+          mkdir -p docs/playtest_reports
+          cat > prompt.json << 'EOF'
+          {
+            "model": "claude-3-5-sonnet-20240620",
+            "max_tokens": 2000,
+            "messages": [
+              {"role":"system","content":"You are a helpful boardgame analyst. Output clean GitHub-Flavored Markdown."},
+              {"role":"user","content":[{"type":"text","text":"다음은 보드게임 결과 JSON입니다. 아래 요구대로 Markdown 리포트를 만드세요.\n1) 제목+날짜\n2) 플레이어별 직업/점수/자원 표\n3) 순위\n4) 평균/최대/최소 점수\n5) 밸런스 시사점 3가지\n6) 마지막에 원본 JSON 접기 코드블록\n\nJSON:"}]}
+            ]
+          }
+          EOF
+
+      - name: Call Claude API
+        id: claude
+        run: |
+          BODY=$(jq -c --slurpfile J game_records.json '.messages[1].content += [{"type":"text","text": ($J[0]|tostring)}]' prompt.json)
+          RESP=$(curl -s https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$BODY")
+          MD=$(echo "$RESP" | jq -r '.content[]?|select(.type=="text")|.text')
+          FILE="docs/playtest_reports/$(date +%F).md"
+          printf "%s\n" "$MD" > "$FILE"
+          echo "file=$FILE" >> $GITHUB_OUTPUT
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/playtest_reports/*.md
+          git commit -m "docs: add playtest report $(date +%F)"
+          git push
+
+      - name: Comment with link
+        env: { GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} }
+        run: |
+          FILE="${{ steps.claude.outputs.file }}"
+          LINK="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/${FILE}"
+          gh api repos/${GITHUB_REPOSITORY}/issues/${{ github.event.issue.number }}/comments -f body="리포트 생성: ${LINK}"
